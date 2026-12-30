@@ -409,6 +409,7 @@ func FillPartContext(c *ChunkedSyncPartContext, info *clusterv1.PartInfo) {
 	c.BlocksCount = info.GetBlocksCount()
 	c.MinTimestamp = info.GetMinTimestamp()
 	c.MaxTimestamp = info.GetMaxTimestamp()
+	c.SegmentTimestamp = info.GetSegmentTimestamp()
 	c.MinKey = info.GetMinKey()
 	c.MaxKey = info.GetMaxKey()
 	c.PartType = info.GetPartType()

@@ -3176,6 +3176,7 @@ Information about a part contained within a chunk.
 | min_key | [int64](#int64) |  | Minimum user-provided key for sidx. |
 | max_key | [int64](#int64) |  | Maximum user-provided key for sidx. |
 | part_type | [string](#string) |  | Part type. |
+| segment_timestamp | [int64](#int64) |  | A time inside the segment that stores this part. The sender chooses it so that the part reaches the same segment as its index files. 0 selects the segment at the start of the interval that contains min_timestamp. |
 
 
 

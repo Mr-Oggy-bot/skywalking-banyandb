@@ -32,6 +32,7 @@ import (
 	commonv1 "github.com/apache/skywalking-banyandb/api/proto/banyandb/common/v1"
 	databasev1 "github.com/apache/skywalking-banyandb/api/proto/banyandb/database/v1"
 	"github.com/apache/skywalking-banyandb/banyand/internal/storage"
+	"github.com/apache/skywalking-banyandb/banyand/internal/wqueue"
 	metadataschema "github.com/apache/skywalking-banyandb/banyand/metadata/schema"
 	"github.com/apache/skywalking-banyandb/banyand/protector"
 	"github.com/apache/skywalking-banyandb/banyand/queue"
@@ -373,6 +374,72 @@ func TestSegmentCreateTS_ConsistencyAcrossPaths(t *testing.T) {
 		"path A start %s != expected aligned %s", gotStartA, wantNewStart)
 	require.False(t, gotStartA.Equal(historicalStart),
 		"new write must NOT land in historical segment %s", historicalStart)
+}
+
+// TestSegmentIntervalChange_PartAndSeriesShareSegment pins where synced data goes after the interval of a group
+// changes while an old segment still covers the start of the new bucket. A part arrives with the time of its rows and its
+// series index with the time the liaison groups those rows by. Both must reach the segment that contains the rows.
+func TestSegmentIntervalChange_PartAndSeriesShareSegment(t *testing.T) {
+	const groupName = "interval-change-stream"
+	// A bucket of every interval in this test starts here.
+	firstDay := storage.IntervalRule{Unit: storage.DAY, Num: 6}.Standard(time.Date(2026, 5, 15, 0, 0, 0, 0, time.Local))
+	for name, tt := range map[string]struct {
+		existingDays  []int
+		before, after int
+		rowDay        int
+	}{
+		"increase, every earlier day has a segment":    {before: 1, after: 3, existingDays: []int{0, 1}, rowDay: 2},
+		"increase, the first day has no segment":       {before: 1, after: 3, existingDays: []int{1}, rowDay: 2},
+		"decrease, the old segment ends in the bucket": {before: 3, after: 2, existingDays: []int{0}, rowDay: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestTSDBWithInterval(t, t.TempDir(), groupName, storage.IntervalRule{Unit: storage.DAY, Num: tt.before})
+			defer db.Close()
+			for _, day := range tt.existingDays {
+				seg, err := db.CreateSegmentIfNotExist(firstDay.AddDate(0, 0, day))
+				require.NoError(t, err)
+				seg.DecRef()
+			}
+			resourceOpts := &commonv1.ResourceOpts{
+				ShardNum:        1,
+				SegmentInterval: &commonv1.IntervalRule{Unit: commonv1.IntervalRule_UNIT_DAY, Num: uint32(tt.after)},
+				Ttl:             &commonv1.IntervalRule{Unit: commonv1.IntervalRule_UNIT_DAY, Num: 60},
+			}
+			db.UpdateOptions(resourceOpts)
+			interval := storage.IntervalRule{Unit: storage.DAY, Num: tt.after}
+			liaisonQueue, err := wqueue.Open(context.WithValue(context.Background(), logger.ContextKey, logger.GetLogger("test-stream-liaison")),
+				wqueue.Opts[*tsTable, option]{Location: t.TempDir(), ShardNum: 1, SegmentInterval: interval}, groupName)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, liaisonQueue.Close()) }()
+
+			repo := newTestSchemaRepo(db, groupName)
+			rowTime := firstDay.AddDate(0, 0, tt.rowDay).Add(6 * time.Hour)
+			partHandler, err := (&syncCallback{l: logger.GetLogger("test-stream-part"), schemaRepo: repo}).CreatePartHandler(&queue.ChunkedSyncPartContext{
+				ID: 1, Group: groupName, MinTimestamp: rowTime.UnixNano(), MaxTimestamp: rowTime.UnixNano(), SegmentTimestamp: rowTime.UnixNano(),
+			})
+			require.NoError(t, err)
+			defer func() { _ = partHandler.Close() }()
+			partRange := partHandler.(*syncPartContext).segment.GetTimeRange()
+			require.True(t, partRange.Contains(rowTime.UnixNano()), "the part went to %s, which does not contain its rows at %s", partRange, rowTime)
+
+			seriesTime := liaisonQueue.GetTimeRange(rowTime).Start
+			seriesHandler, err := (&syncSeriesCallback{l: logger.GetLogger("test-stream-series"), schemaRepo: repo}).CreatePartHandler(&queue.ChunkedSyncPartContext{
+				ID: 2, Group: groupName, MinTimestamp: seriesTime.UnixNano(), MaxTimestamp: seriesTime.UnixNano(),
+			})
+			require.NoError(t, err)
+			defer func() { _ = seriesHandler.Close() }()
+			require.Equal(t, partRange, seriesHandler.(*syncSeriesContext).segment.GetTimeRange(), "the part and its series index are in different segments")
+
+			// A sender that sets no segment time, such as an older liaison, sent the series index to the start of the bucket.
+			oldHandler, err := (&syncCallback{l: logger.GetLogger("test-stream-old-sender"), schemaRepo: repo}).CreatePartHandler(&queue.ChunkedSyncPartContext{
+				ID: 3, Group: groupName, MinTimestamp: rowTime.UnixNano(), MaxTimestamp: rowTime.UnixNano(),
+			})
+			require.NoError(t, err)
+			defer func() { _ = oldHandler.Close() }()
+			oldRange := oldHandler.(*syncPartContext).segment.GetTimeRange()
+			require.True(t, oldRange.Contains(interval.Standard(rowTime).UnixNano()), "a part without a segment time left the start of its bucket")
+		})
+	}
 }
 
 func openTestTSDBWithInterval(t *testing.T, tmpPath, groupName string, ir storage.IntervalRule) storage.TSDB[*tsTable, option] {

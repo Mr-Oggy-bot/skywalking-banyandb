@@ -192,7 +192,7 @@ func (mv *measureMigrationVisitor) VisitSeries(segmentTR *timestamp.TimeRange, s
 	// path (VisitPart -> visitPartRowReplay) will republish every row through the
 	// real write API, and the receiver's writeCallback rebuilds the series index
 	// on the fly. Shipping the source .seg files would land them all in one
-	// target segment via Standard(MinTimestamp), so skip the file-based sync.
+	// target segment via MinTimestamp, so skip the file-based sync.
 	if len(targetSegments) > 1 {
 		mv.logger.Info().
 			Str("path", seriesIndexPath).
@@ -334,9 +334,8 @@ func (mv *measureMigrationVisitor) VisitPart(segmentTR *timestamp.TimeRange, sou
 
 	// Cross-segment guard: when the source segment covers more than one target
 	// segment, the chunk-sync path duplicates the same part bytes to every
-	// target with identical Min/Max timestamps so the receiver's
-	// Standard(MinTimestamp) routing lands every copy in a single target
-	// segment. Row-replay sidesteps this by publishing rows through the
+	// target with identical timestamps, so the receiver stores every
+	// copy in a single target segment. Row-replay sidesteps this by publishing rows through the
 	// real write API, letting the receiver pick the target segment per row.
 	if len(targetSegments) > 1 {
 		return mv.visitPartRowReplay(mv.ctx, segmentTR, sourceShardID, partID, partPath, targetSegments)
@@ -394,6 +393,8 @@ func (mv *measureMigrationVisitor) VisitPart(segmentTR *timestamp.TimeRange, sou
 			targetPartData.ShardID = targetShardID
 			targetPartData.Topic = data.TopicMeasurePartSync.String()
 			targetPartData.Files = files
+			// Same time as the series index, so both reach one segment.
+			targetPartData.SegmentTimestamp = segmentTR.Start.UnixNano()
 			return targetPartData
 		}
 

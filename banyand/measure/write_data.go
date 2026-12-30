@@ -144,8 +144,12 @@ func (s *syncCallback) CreatePartHandler(ctx *queue.ChunkedSyncPartContext) (que
 		s.l.Error().Err(err).Str("group", ctx.Group).Msg("failed to load TSDB for group")
 		return nil, err
 	}
-	// Align to the segment grid so part-chunk sync and sidx land in the same segment.
+	// The start of the bucket can belong to an older, shorter segment that does not contain the rows,
+	// so prefer the time that the sender chose to match the index files.
 	segmentTime := tsdb.SegmentInterval().Standard(time.Unix(0, ctx.MinTimestamp))
+	if ctx.SegmentTimestamp > 0 {
+		segmentTime = time.Unix(0, ctx.SegmentTimestamp)
+	}
 	segment, err := tsdb.CreateSegmentIfNotExist(segmentTime)
 	if err != nil {
 		s.l.Error().Err(err).Str("group", ctx.Group).Time("segmentTime", segmentTime).Msg("failed to create segment")

@@ -363,6 +363,8 @@ func (mv *streamMigrationVisitor) VisitPart(segmentTR *timestamp.TimeRange, sour
 			targetPartData.ShardID = targetShardID
 			targetPartData.Topic = data.TopicStreamPartSync.String()
 			targetPartData.Files = files
+			// Same time as the series index and the element index, so all reach one segment.
+			targetPartData.SegmentTimestamp = segmentTR.Start.UnixNano()
 			return targetPartData
 		}
 

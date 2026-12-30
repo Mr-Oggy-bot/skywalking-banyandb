@@ -101,6 +101,7 @@ func (s *sidx) StreamingParts(partIDsToSync map[uint64]struct{}, group string, s
 			} else {
 				spd.MaxTimestamp = spd.MinTimestamp
 			}
+			spd.SegmentTimestamp = spd.MinTimestamp
 			streamingParts = append(streamingParts, spd)
 		}
 	}

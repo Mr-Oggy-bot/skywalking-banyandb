@@ -35,6 +35,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/apache/skywalking-banyandb/api/common"
+	commonv1 "github.com/apache/skywalking-banyandb/api/proto/banyandb/common/v1"
 	"github.com/apache/skywalking-banyandb/pkg/fs"
 	"github.com/apache/skywalking-banyandb/pkg/index"
 	"github.com/apache/skywalking-banyandb/pkg/logger"
@@ -1627,6 +1628,66 @@ func TestCreateSegment_LegacyOffGridNeighbour_TransitionThenGrid(t *testing.T) {
 		"first post-transition segment must span a full 15d on the grid")
 	assert.Equal(t, 15*24*time.Hour, gridSeg.End.Sub(gridSeg.Start),
 		"transition self-heals: subsequent segments are full Num*Unit")
+}
+
+// TestCreateSegment_AfterIntervalChange pins that a segment created in a bucket that older,
+// shorter segments partly cover contains the requested time and overlaps none of them.
+func TestCreateSegment_AfterIntervalChange(t *testing.T) {
+	for _, unit := range []struct {
+		name      string
+		length    time.Duration
+		protoUnit commonv1.IntervalRule_Unit
+		unit      IntervalUnit
+	}{
+		{name: "day", length: 24 * time.Hour, protoUnit: commonv1.IntervalRule_UNIT_DAY, unit: DAY},
+		{name: "hour", length: time.Hour, protoUnit: commonv1.IntervalRule_UNIT_HOUR, unit: HOUR},
+	} {
+		one := IntervalRule{Unit: unit.unit, Num: 1}
+		four := IntervalRule{Unit: unit.unit, Num: 4}
+		bucket := four.Standard(time.Date(2026, 5, 15, 9, 0, 0, 0, time.UTC))
+		// at returns the start of the n-th unit of the 4-unit bucket.
+		at := func(n int) time.Time { return bucket.Add(time.Duration(n) * unit.length) }
+		for _, tt := range []struct {
+			name               string
+			existing           []int
+			write              int
+			wantStart, wantEnd int
+		}{
+			{name: "after the existing segments", existing: []int{0, 1}, write: 2, wantStart: 2, wantEnd: 4},
+			{name: "after a segment that does not start the bucket", existing: []int{1}, write: 2, wantStart: 2, wantEnd: 4},
+			{name: "later than the first free unit", existing: []int{1}, write: 3, wantStart: 2, wantEnd: 4},
+			{name: "before the existing segment", existing: []int{1}, write: 0, wantStart: 0, wantEnd: 1},
+			{name: "between existing segments", existing: []int{0, 3}, write: 2, wantStart: 1, wantEnd: 3},
+			{name: "empty bucket", existing: nil, write: 2, wantStart: 0, wantEnd: 4},
+		} {
+			t.Run(unit.name+"/"+tt.name, func(t *testing.T) {
+				sc, _, cleanup := newAlignmentTestController(t, one)
+				defer cleanup()
+				for _, n := range tt.existing {
+					old, err := sc.create(context.Background(), at(n))
+					require.NoError(t, err)
+					defer old.DecRef()
+				}
+				sc.updateOptions(&commonv1.ResourceOpts{
+					ShardNum:        1,
+					SegmentInterval: &commonv1.IntervalRule{Unit: unit.protoUnit, Num: 4},
+					Ttl:             &commonv1.IntervalRule{Unit: unit.protoUnit, Num: 60},
+				})
+
+				requested := at(tt.write).Add(30 * time.Minute)
+				seg, err := sc.create(context.Background(), requested)
+				require.NoError(t, err)
+				defer seg.DecRef()
+				assert.True(t, seg.Contains(requested.UnixNano()), "segment [%s, %s) must contain %s", seg.Start, seg.End, requested)
+				assert.Equal(t, at(tt.wantStart), seg.Start)
+				assert.Equal(t, at(tt.wantEnd), seg.End)
+
+				again, err := sc.create(context.Background(), requested)
+				require.NoError(t, err)
+				assert.Same(t, seg, again, "a second write for the same time must find the segment")
+			})
+		}
+	}
 }
 
 // TestCreateSegment_PersistedMetadataReflectsAlignedRange writes a segment

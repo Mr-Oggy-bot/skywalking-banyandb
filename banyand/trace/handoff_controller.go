@@ -1295,6 +1295,7 @@ func (hc *handoffController) readPartFromHandoff(nodeAddr string, partID uint64,
 			streamingPart.MaxTimestamp = streamingPart.MinTimestamp
 		}
 	}
+	streamingPart.SegmentTimestamp = streamingPart.MinTimestamp
 
 	return streamingPart, release, nil
 }

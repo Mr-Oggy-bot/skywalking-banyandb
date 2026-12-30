@@ -1065,40 +1065,33 @@ func (sc *segmentController[T, O]) create(ctx context.Context, start time.Time) 
 		}
 	}
 	options := sc.getOptions()
-	// Anchor stdEnd to the aligned start before any bump so end stays on the
-	// global grid even when start is bumped past a legacy off-grid neighbor;
-	// subsequent segments then self-heal back to the grid.
 	alignedStart := options.SegmentInterval.Standard(start)
 	stdEnd := options.SegmentInterval.NextTime(alignedStart)
+	// No segment contains the requested time, but segments created with another interval or off
+	// the grid can still cover other parts of its bucket. Take only the free range around the
+	// requested time, so the new segment always contains it and never overlaps a neighbor.
+	// Later buckets start on the grid again.
+	requested := start
 	start = alignedStart
-	// sc.lst is sorted ascending by start time with non-overlapping ranges;
-	// a single pass bumps start past every legacy segment that swallows it
-	// (each next segment.Start >= previous.End).
-	var next *segment[T, O]
+	end := stdEnd
 	for _, s := range sc.lst {
-		if s.Contains(start.UnixNano()) {
+		switch {
+		case s.Start.After(requested):
+			if s.Start.Before(end) {
+				end = s.Start
+			}
+		case s.End.After(start):
 			start = s.End
-			continue
-		}
-		if next == nil && s.Start.After(start) {
-			next = s
 		}
 	}
-	var end time.Time
-	if next != nil && next.Start.Before(stdEnd) {
-		// `next` starts inside the current grid bucket - a legacy off-grid
-		// segment whose TTL hasn't elapsed. Cap end at next.Start to avoid
-		// overlap; surfacing this at Info level lets operators see the
-		// abnormal span until the legacy neighbor ages out.
+	if !start.Equal(alignedStart) || !end.Equal(stdEnd) {
+		// Surfacing this at Info level lets operators see the abnormal span until the neighbor ages out.
 		sc.l.Info().
 			Stringer("alignedStart", alignedStart).
-			Stringer("bumpedStart", start).
-			Stringer("nextStart", next.Start).
+			Stringer("start", start).
+			Stringer("end", end).
 			Stringer("stdEnd", stdEnd).
-			Msg("new segment span is shorter than configured SegmentInterval due to an unaligned legacy neighbor")
-		end = next.Start
-	} else {
-		end = stdEnd
+			Msg("new segment span is shorter than configured SegmentInterval because existing segments cover part of its bucket")
 	}
 	segPath := path.Join(sc.location, fmt.Sprintf(segTemplate, sc.format(start)))
 	// A removed segment keeps its directory until its last reference is released.

@@ -985,8 +985,8 @@ var _ = ginkgo.Describe("Measure cross-segment migration", ginkgo.Ordered, func(
 
 		// Locked sync_breakdown for this group: T0 (single-target segment) → 1
 		// chunk-sync part; T1+T2 (straddling segment, same entity_id → same
-		// source shard/part) → 1 row-replay part carrying exactly 2 rows.
-		verifyCrossSegmentReport(rf, "measure_migration", crossGroup, "chunk_sync_parts", 1, 1, 2)
+		// source shard, one part per day) → 2 row-replay parts carrying exactly 2 rows.
+		verifyCrossSegmentReport(rf, "measure_migration", crossGroup, "chunk_sync_parts", 1, 2, 2)
 
 		// === 5. Query the warm stage and validate both placement AND values:
 		//        same-segment single/multi-row queries, the cross-segment
@@ -1281,9 +1281,9 @@ var _ = ginkgo.Describe("Stream cross-segment migration", ginkgo.Ordered, func()
 		assertCrossSegmentPartMetadata(destGroupRoot, singleTargetTS, crossLeftTS, crossRightTS, 2)
 
 		// Locked sync_breakdown: E0 → 1 chunk-sync part; E1+E2 (straddling
-		// segment, same entity_id → same source shard/part) → 1 row-replay part
-		// carrying exactly 2 rows.
-		verifyCrossSegmentReport(filepath.Join(tmpDir, "report"), "stream_migration", streamGroup, "chunk_sync_parts", 1, 1, 2)
+		// segment, same entity_id → same source shard, one part per day) → 2
+		// row-replay parts carrying exactly 2 rows.
+		verifyCrossSegmentReport(filepath.Join(tmpDir, "report"), "stream_migration", streamGroup, "chunk_sync_parts", 1, 2, 2)
 
 		queryClient := streamv1.NewStreamServiceClient(liaisonConn)
 		// runStreamQuery issues a warm-stage query ordered by timestamp; an empty
@@ -1565,8 +1565,8 @@ var _ = ginkgo.Describe("Trace cross-segment migration", ginkgo.Ordered, func() 
 
 		// Locked sync_breakdown: span-1 (single-target segment) → 1 chunk-sync
 		// shard; span-2+span-3 (straddling segment, shard_num=1 → both in source
-		// shard 0 → 1 part) → 1 row-replay part carrying exactly 2 rows.
-		verifyCrossSegmentReport(filepath.Join(tmpDir, "report"), "trace_migration", traceGroup, "chunk_sync_shards", 1, 1, 2)
+		// shard 0, one part per day) → 2 row-replay parts carrying exactly 2 rows.
+		verifyCrossSegmentReport(filepath.Join(tmpDir, "report"), "trace_migration", traceGroup, "chunk_sync_shards", 1, 2, 2)
 
 		// Query the warm stage and validate both placement AND span identity:
 		// per-timestamp single-span queries, the same-segment multi-span query,

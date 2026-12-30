@@ -230,6 +230,7 @@ func (tst *tsTable) syncPartsToNodesHelper(ctx context.Context, parts []*part, n
 				BlocksCount:           part.partMetadata.BlocksCount,
 				MinTimestamp:          part.partMetadata.MinTimestamp,
 				MaxTimestamp:          part.partMetadata.MaxTimestamp,
+				SegmentTimestamp:      part.partMetadata.MinTimestamp,
 				PartType:              PartTypeCore,
 			})
 		}

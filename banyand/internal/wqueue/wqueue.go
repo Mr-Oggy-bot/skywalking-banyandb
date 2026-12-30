@@ -291,13 +291,13 @@ func (q *Queue[S, O]) getShard(shardID common.ShardID) *Shard[S] {
 	return nil
 }
 
-// GetTimeRange returns a valid time range based on an input timestamp.
-// It uses the Queue's SegmentInterval to generate the time range.
+// GetTimeRange returns the day or hour, whichever is the unit of the Queue's SegmentInterval, that contains ts.
+// Segments start and end on that unit whatever interval they were created with, so rows grouped by this range belong
+// to one segment of a data node. The whole interval can span several older segments after the interval was changed.
 func (q *Queue[S, O]) GetTimeRange(ts time.Time) timestamp.TimeRange {
-	opts := q.getOpts()
-	start := opts.SegmentInterval.Standard(ts)
-	end := opts.SegmentInterval.NextTime(start)
-	return timestamp.NewSectionTimeRange(start, end)
+	unit := storage.IntervalRule{Unit: q.getOpts().SegmentInterval.Unit, Num: 1}
+	start := unit.Standard(ts)
+	return timestamp.NewSectionTimeRange(start, unit.NextTime(start))
 }
 
 // GetNodes returns the nodes for the given shard ID.

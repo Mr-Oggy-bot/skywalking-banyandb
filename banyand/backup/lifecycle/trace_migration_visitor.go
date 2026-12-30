@@ -323,7 +323,7 @@ func (mv *traceMigrationVisitor) VisitShard(timestampTR *timestamp.TimeRange, so
 
 	// Cross-segment guard: when the source shard's time range spans more than
 	// one target segment, the chunk-sync path would ship every core/sidx part
-	// to a single target segment via Standard(MinTimestamp). Switch to
+	// to a single target segment via SegmentTimestamp. Switch to
 	// row-replay so the receiver routes each row to the right target segment.
 	// Decide from the source shard's own [start, end) boundaries.
 	targetSegments := calculateTargetSegments(timestampTR.Start, timestampTR.End, mv.targetStageInterval)
@@ -550,6 +550,7 @@ func (mv *traceMigrationVisitor) generateAllSidxPartData(
 			partData.Files = files
 			partData.MinTimestamp = segmentTR.Start.UnixNano()
 			partData.MaxTimestamp = segmentTR.End.UnixNano()
+			partData.SegmentTimestamp = segmentTR.Start.UnixNano()
 
 			mv.logger.Debug().
 				Str("index_name", indexName).
@@ -646,6 +647,8 @@ func (mv *traceMigrationVisitor) generatePartData(
 		// Clone part data for this target segment
 		targetPartData := partData
 		targetPartData.ID = partID
+		// Same time as the series index and the sidx parts, so all reach one segment.
+		targetPartData.SegmentTimestamp = segmentTR.Start.UnixNano()
 		targetPartData.Group = mv.group
 		targetPartData.ShardID = targetShardID
 		targetPartData.Topic = data.TopicTracePartSync.String()

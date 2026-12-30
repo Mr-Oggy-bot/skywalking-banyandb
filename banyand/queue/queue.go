@@ -166,7 +166,10 @@ type StreamingPartData struct {
 	MaxTimestamp          int64
 	MinKey                int64
 	MaxKey                int64
-	ShardID               uint32
+	// SegmentTimestamp is a time inside the segment that stores the part and its index files.
+	// 0 lets the receiver use the start of the interval that contains MinTimestamp.
+	SegmentTimestamp int64
+	ShardID          uint32
 }
 
 // ChunkedSyncClient provides methods for chunked data synchronization with streaming support.
@@ -202,7 +205,9 @@ type ChunkedSyncPartContext struct {
 	MaxTimestamp          int64
 	MinKey                int64
 	MaxKey                int64
-	ShardID               uint32
+	// SegmentTimestamp is a time inside the segment that stores the part, or 0 if the sender did not set one.
+	SegmentTimestamp int64
+	ShardID          uint32
 }
 
 // RetrieveContext returns the part's stream context, or context.Background()
